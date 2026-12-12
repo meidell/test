@@ -1,9 +1,89 @@
-<html>
-  <body>
-    <t2>Mon site web</t2>
-    <p>Hello World</p>
-    <p>:)</p>
-    <t1>Salut</t1>
-    <iframe width="862" height="485" src="https://www.youtube.com/embed/mvekFYsYHYc" title="World&#39;s Most Mysterious Ancient Structures We Still Can’t Explain" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
-  </body>
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mur des idées</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; background: #f6f7fb; color: #222; }
+    form { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+    input { padding: .6rem; border: 1px solid #ccc; border-radius: 8px; font-size: 1rem; }
+    #texte { flex: 1 1 300px; }
+    button { padding: .6rem 1rem; border: 0; border-radius: 8px; background: #3b5bdb; color: #fff; font-size: 1rem; cursor: pointer; }
+    .idee { background: #fff; border-radius: 10px; padding: .8rem 1rem; margin: .5rem 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; box-shadow: 0 1px 3px #0002; }
+    .auteur { color: #888; font-size: .85rem; margin-top: .2rem; }
+    .vote { background: #edf2ff; color: #3b5bdb; white-space: nowrap; }
+    #statut { color: #888; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <h1>💡 Mur des idées</h1>
+  <p>Proposez une idée et votez pour les meilleures. Tout s'affiche en direct chez tout le monde.</p>
+
+  <form id="form">
+    <input id="texte" placeholder="Votre idée…" minlength="3" maxlength="200" required>
+    <input id="auteur" placeholder="Prénom (facultatif)" maxlength="40">
+    <button>Publier</button>
+  </form>
+
+  <p id="statut">Connexion…</p>
+  <div id="liste"></div>
+
+  <script type="module">
+    import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
+
+    // ⬇️ À remplacer par les valeurs de VOTRE projet Supabase
+    const SUPABASE_URL = 'https://yjkccrcyjbmvoqskwjao.supabase.co/rest/v1/'
+    const SUPABASE_KEY = 'gacreg-9miBci-mojpyt'   // clé PUBLISHABLE uniquement, jamais la clé secrète
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
+    const liste = document.getElementById('liste')
+    const statut = document.getElementById('statut')
+
+    // Lire les idées (les plus votées en premier)
+    async function charger() {
+      const { data, error } = await supabase
+        .from('idees')
+        .select('*')
+        .order('votes', { ascending: false })
+        .order('created_at', { ascending: false })
+
+      if (error) { statut.textContent = 'Erreur : ' + error.message; return }
+
+      liste.innerHTML = ''
+      for (const idee of data) {
+        const div = document.createElement('div')
+        div.className = 'idee'
+        div.innerHTML = '<div><div class="t"></div><div class="auteur"></div></div><button class="vote"></button>'
+        // textContent (et non innerHTML) : personne ne peut injecter du code dans la page
+        div.querySelector('.t').textContent = idee.texte
+        div.querySelector('.auteur').textContent = idee.auteur
+        const bouton = div.querySelector('.vote')
+        bouton.textContent = '👍 ' + idee.votes
+        bouton.onclick = () => supabase.rpc('voter', { idee_id: idee.id })
+        liste.appendChild(div)
+      }
+    }
+
+    // Ajouter une idée
+    document.getElementById('form').onsubmit = async (e) => {
+      e.preventDefault()
+      const texte = document.getElementById('texte').value.trim()
+      const auteur = document.getElementById('auteur').value.trim() || 'Anonyme'
+      const { error } = await supabase.from('idees').insert({ texte, auteur })
+      if (error) { statut.textContent = 'Erreur : ' + error.message; return }
+      e.target.reset()
+    }
+
+    // Temps réel : chaque ajout ou vote, chez n'importe qui, recharge la liste
+    supabase
+      .channel('mur')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'idees' }, charger)
+      .subscribe((etat) => {
+        statut.textContent = etat === 'SUBSCRIBED' ? '🟢 En direct' : 'État : ' + etat
+      })
+
+    charger()
+  </script>
+</body>
 </html>
