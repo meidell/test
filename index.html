@@ -9,38 +9,110 @@
     form { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
     input { padding: .6rem; border: 1px solid #ccc; border-radius: 8px; font-size: 1rem; }
     #texte { flex: 1 1 300px; }
+    #form-connexion input { flex: 1 1 180px; }
     button { padding: .6rem 1rem; border: 0; border-radius: 8px; background: #3b5bdb; color: #fff; font-size: 1rem; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    .secondaire { background: #edf2ff; color: #3b5bdb; }
+    .boite { background: #fff; border-radius: 10px; padding: 1rem; margin-bottom: 1.5rem; box-shadow: 0 1px 3px #0002; }
+    .boite form { margin-bottom: 0; }
     .idee { background: #fff; border-radius: 10px; padding: .8rem 1rem; margin: .5rem 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; box-shadow: 0 1px 3px #0002; }
     .auteur { color: #888; font-size: .85rem; margin-top: .2rem; }
     .vote { background: #edf2ff; color: #3b5bdb; white-space: nowrap; }
-    #statut { color: #888; font-size: .85rem; }
+    #statut, #message { color: #888; font-size: .85rem; }
+    #message.erreur { color: #c92a2a; }
   </style>
 </head>
 <body>
   <h1>💡 Mur des idées</h1>
-  <p>Proposez une idée et votez pour les meilleures. Tout s'affiche en direct chez tout le monde.</p>
+  <p>Connectez-vous pour proposer une idée et voter. Tout s'affiche en direct chez tout le monde.</p>
 
-  <form id="form">
-    <input id="texte" placeholder="Votre idée…" minlength="3" maxlength="200" required>
-    <input id="auteur" placeholder="Prénom (facultatif)" maxlength="40">
-    <button>Publier</button>
-  </form>
+  <!-- Visible quand personne n'est connecté -->
+  <div id="zone-connexion" class="boite">
+    <form id="form-connexion">
+      <input id="email" type="email" placeholder="E-mail" autocomplete="email" required>
+      <input id="mdp" type="password" placeholder="Mot de passe (6 caractères min.)" minlength="6" autocomplete="current-password" required>
+      <input id="nom" placeholder="Nom (seulement pour créer un compte)" maxlength="40">
+      <button type="submit">Se connecter</button>
+      <button type="button" id="btn-inscription" class="secondaire">Créer un compte</button>
+    </form>
+  </div>
 
+  <!-- Visible quand l'utilisateur est connecté -->
+  <div id="zone-membre" class="boite" hidden>
+    <p style="margin-top:0">Connecté : <strong id="moi"></strong>
+      <button type="button" id="btn-deconnexion" class="secondaire">Se déconnecter</button></p>
+    <form id="form">
+      <input id="texte" placeholder="Votre idée…" minlength="3" maxlength="200" required>
+      <button>Publier</button>
+    </form>
+  </div>
+
+  <p id="message"></p>
   <p id="statut">Connexion…</p>
   <div id="liste"></div>
 
   <script type="module">
     import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
 
-    // ⬇️ À remplacer par les valeurs de VOTRE projet Supabase
     const SUPABASE_URL = 'https://yjkccrcyjbmvoqskwjao.supabase.co'
     const SUPABASE_KEY = 'sb_publishable_a2Qedt4aN8vvqAp0PgRWag_akpvH4Ts'   // clé PUBLISHABLE uniquement, jamais la clé secrète
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
-    const liste = document.getElementById('liste')
-    const statut = document.getElementById('statut')
+    const $ = (id) => document.getElementById(id)
+    let profil = null   // { id, nom } de l'utilisateur connecté, sinon null
 
-    // Lire les idées (les plus votées en premier)
+    function message(texte, erreur = false) {
+      $('message').textContent = texte
+      $('message').className = erreur ? 'erreur' : ''
+    }
+
+    // ---------- Connexion / inscription ----------
+    $('form-connexion').onsubmit = async (e) => {
+      e.preventDefault()
+      const { error } = await supabase.auth.signInWithPassword({
+        email: $('email').value.trim(),
+        password: $('mdp').value
+      })
+      if (error) message('Connexion impossible : ' + error.message, true)
+    }
+
+    $('btn-inscription').onclick = async () => {
+      const email = $('email').value.trim()
+      const password = $('mdp').value
+      const nom = $('nom').value.trim()
+      if (!email || password.length < 6 || !nom) {
+        message('Pour créer un compte : e-mail, mot de passe (6 caractères min.) et nom.', true)
+        return
+      }
+      const { data, error } = await supabase.auth.signUp({ email, password, options: { data: { nom } } })
+      if (error) { message('Inscription impossible : ' + error.message, true); return }
+      if (!data.session) message('Compte créé. Confirmez votre e-mail, puis connectez-vous.')
+    }
+
+    $('btn-deconnexion').onclick = () => supabase.auth.signOut()
+
+    // Afficher la bonne zone selon l'état de connexion
+    async function majSession(session) {
+      if (session) {
+        const { data } = await supabase.from('profils').select('nom').eq('id', session.user.id).single()
+        profil = { id: session.user.id, nom: data?.nom || session.user.email }
+        $('moi').textContent = profil.nom
+        $('zone-connexion').hidden = true
+        $('zone-membre').hidden = false
+        $('form-connexion').reset()
+        message('')
+      } else {
+        profil = null
+        $('zone-connexion').hidden = false
+        $('zone-membre').hidden = true
+      }
+      charger()
+    }
+
+    // setTimeout : Supabase déconseille d'appeler la base directement dans ce callback
+    supabase.auth.onAuthStateChange((_evt, session) => setTimeout(() => majSession(session), 0))
+
+    // ---------- Idées ----------
     async function charger() {
       const { data, error } = await supabase
         .from('idees')
@@ -48,8 +120,9 @@
         .order('votes', { ascending: false })
         .order('created_at', { ascending: false })
 
-      if (error) { statut.textContent = 'Erreur : ' + error.message; return }
+      if (error) { $('statut').textContent = 'Erreur : ' + error.message; return }
 
+      const liste = $('liste')
       liste.innerHTML = ''
       for (const idee of data) {
         const div = document.createElement('div')
@@ -60,18 +133,23 @@
         div.querySelector('.auteur').textContent = idee.auteur
         const bouton = div.querySelector('.vote')
         bouton.textContent = '👍 ' + idee.votes
-        bouton.onclick = () => supabase.rpc('voter', { idee_id: idee.id })
+        bouton.disabled = !profil
+        bouton.title = profil ? '' : 'Connectez-vous pour voter'
+        bouton.onclick = async () => {
+          const { error } = await supabase.rpc('voter', { idee_id: idee.id })
+          if (error) message('Vote impossible : ' + error.message, true)
+        }
         liste.appendChild(div)
       }
     }
 
-    // Ajouter une idée
-    document.getElementById('form').onsubmit = async (e) => {
+    $('form').onsubmit = async (e) => {
       e.preventDefault()
-      const texte = document.getElementById('texte').value.trim()
-      const auteur = document.getElementById('auteur').value.trim() || 'Anonyme'
-      const { error } = await supabase.from('idees').insert({ texte, auteur })
-      if (error) { statut.textContent = 'Erreur : ' + error.message; return }
+      if (!profil) return
+      const texte = $('texte').value.trim()
+      // user_id est rempli automatiquement par la base (auth.uid())
+      const { error } = await supabase.from('idees').insert({ texte, auteur: profil.nom })
+      if (error) { message('Erreur : ' + error.message, true); return }
       e.target.reset()
     }
 
@@ -80,10 +158,8 @@
       .channel('mur')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'idees' }, charger)
       .subscribe((etat) => {
-        statut.textContent = etat === 'SUBSCRIBED' ? '🟢 En direct' : 'État : ' + etat
+        $('statut').textContent = etat === 'SUBSCRIBED' ? '🟢 En direct' : 'État : ' + etat
       })
-
-    charger()
   </script>
 </body>
 </html>
